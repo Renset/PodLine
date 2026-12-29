@@ -6,7 +6,7 @@
 
 English · [Español](README.es.md) · [Русский](README.ru.md)
 
-Dead simple macOS menu bar app that plays all Mac sound on a HomePod with low latency. On my HomePod mini it is about 110 ms, while the usual AirPlay of macOS 27 needs [about 350 ms](https://github.com/music-assistant/airplay-cli/issues/102).
+Dead simple macOS menu bar app that plays all Mac sound on a HomePod with low latency. On my HomePod mini it is about 110 ms. The usual AirPlay takes [2 seconds on macOS 26](https://github.com/ksha23/preroll) and [about 350 ms on macOS 27](https://github.com/music-assistant/airplay-cli/issues/102#issuecomment-6669752095), if the HomePod runs software 27 too.
 
 - Lossless 16-bit/44.1 kHz stereo over AirPlay 2
 - No audio driver, no admin password (except for the optional Wi-Fi fix)

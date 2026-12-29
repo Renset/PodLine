@@ -6,7 +6,7 @@
 
 [English](README.md) · [Español](README.es.md) · Русский
 
-Простая программа для строки меню macOS: передаёт весь звук Mac на HomePod с малой задержкой. На моём HomePod mini это около 110 мс, а обычному AirPlay в macOS 27 нужно [около 350 мс](https://github.com/music-assistant/airplay-cli/issues/102).
+Простая программа для строки меню macOS: передаёт весь звук Mac на HomePod с малой задержкой. На моём HomePod mini это около 110 мс. Обычный AirPlay отстаёт [на 2 секунды в macOS 26](https://github.com/ksha23/preroll) и [примерно на 350 мс в macOS 27](https://github.com/music-assistant/airplay-cli/issues/102#issuecomment-6669752095), если HomePod тоже на системе 27.
 
 - Стерео 16 бит/44,1 кГц без сжатия по AirPlay 2
 - Не нужен ни аудиодрайвер, ни пароль администратора (кроме исправления Wi-Fi, оно по желанию)

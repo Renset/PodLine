@@ -6,7 +6,7 @@
 
 [English](README.md) · Español · [Русский](README.ru.md)
 
-Una app muy sencilla para la barra de menús de macOS que reproduce todo el sonido del Mac en un HomePod con poca latencia. En mi HomePod mini son unos 110 ms, mientras que el AirPlay normal de macOS 27 necesita [unos 350 ms](https://github.com/music-assistant/airplay-cli/issues/102).
+Una app muy sencilla para la barra de menús de macOS que reproduce todo el sonido del Mac en un HomePod con poca latencia. En mi HomePod mini son unos 110 ms. El AirPlay normal tarda [2 segundos en macOS 26](https://github.com/ksha23/preroll) y [unos 350 ms en macOS 27](https://github.com/music-assistant/airplay-cli/issues/102#issuecomment-6669752095), si el HomePod también tiene el software 27.
 
 - Estéreo sin pérdida de 16 bits/44,1 kHz por AirPlay 2
 - Sin controlador de audio y sin contraseña de administrador (salvo para el arreglo opcional del Wi-Fi)
