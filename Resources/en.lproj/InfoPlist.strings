@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "PodLine uses the microphone only to measure how late the speaker sounds.";
+"NSAudioCaptureUsageDescription" = "PodLine takes the sound of the Mac to play it on your HomePod.";
+"NSLocalNetworkUsageDescription" = "PodLine looks for a HomePod in your home network and sends sound to it.";

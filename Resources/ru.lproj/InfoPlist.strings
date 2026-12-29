@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "Микрофон нужен PodLine только для замера задержки колонки.";
+"NSAudioCaptureUsageDescription" = "PodLine забирает звук Mac, чтобы передать его на HomePod.";
+"NSLocalNetworkUsageDescription" = "PodLine ищет HomePod в домашней сети и передаёт на него звук.";

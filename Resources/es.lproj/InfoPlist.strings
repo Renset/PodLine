@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "PodLine usa el micrófono solo para medir con cuánto retraso suena el altavoz.";
+"NSAudioCaptureUsageDescription" = "PodLine toma el sonido del Mac para reproducirlo en tu HomePod.";
+"NSLocalNetworkUsageDescription" = "PodLine busca un HomePod en tu red doméstica y le envía el sonido.";
