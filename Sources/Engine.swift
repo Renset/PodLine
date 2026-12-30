@@ -6,7 +6,7 @@ import Foundation
 /// Connects capture and sending. Every chosen speaker has its own link, which reconnects by itself when it drops.
 final class Engine: ObservableObject {
     enum LinkState: Equatable { case connecting, on, problem(String) }
-    private struct Link { var state = LinkState.connecting, token = 0, sender: Sender?, offset = 0.0, lastProblem: String?, isBlocked = false }
+    private struct Link { var state = LinkState.connecting, token = 0, sender: Sender?, lastProblem: String?, blocks = 0 }
 
     @Published private(set) var isOn = false
     @Published private(set) var speakers = [Speaker]()
@@ -16,6 +16,21 @@ final class Engine: ObservableObject {
     @Published private(set) var gaps = 0
     @Published private(set) var airDropActive = isInterfaceUp("awdl0")
     @Published var advance = 145.0 { didSet { if saves { defaults.set(advance, forKey: "advance") }; if isOn, saves { relinkSoon() } } }
+    @Published var glow = Glow.fruit { didSet { if glow != oldValue { glowAge = 0; if saves { defaults.set(glow.rawValue, forKey: "glow") }; showGlow() } } }
+    @Published var glowIsOn = true { didSet { if glowIsOn != oldValue { if saves { defaults.set(!glowIsOn, forKey: "glowIsOff") }; showGlow(state: true) } } }
+    /// In steps of a tenth: every step is a new picture for the speaker.
+    @Published var glowBrightness = 1.0 { didSet { if glowBrightness != oldValue { if saves { defaults.set(glowBrightness, forKey: "glowBrightness") }; showGlowSoon() } } }
+    @Published var glowSaturation = 1.0 { didSet { if glowSaturation != oldValue { if saves { defaults.set(glowSaturation, forKey: "glowSaturation") }; showGlowSoon() } } }
+    var light: Light { Light(glow: glow, brightness: glowBrightness, saturation: glowSaturation, isOn: glowIsOn) }
+    private func showGlowSoon() {
+        repaint += 1; let r = repaint
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in if let self, repaint == r { showGlow() } }
+    }
+    private var repaint = 0
+    /// Seconds after which the next set of colours comes. 0 keeps the chosen one.
+    @Published var glowEvery = 0 { didSet { glowAge = 0; if saves { defaults.set(glowEvery, forKey: "glowEvery") } } }
+    static let glowTimes = [0, 10, 30, 60, 300]
+    private var glowAge = 0
     @Published var volume = 0.5 { didSet { if !quiet, saves { applyVolume() } } }
 
     private var saves = true                                             // false for pictures of the window
@@ -25,6 +40,9 @@ final class Engine: ObservableObject {
     private var audio: (capture: SystemAudio, shared: Broadcast)?          // only on audioQueue
     private var counter = 0, relink = 0, quiet = false, device: AudioObjectID?, meter: Broadcast?
     private var savedMacVolume: (device: AudioObjectID, value: Float)?
+    private var song = Playing(), touches = Touches(), loudness = Loudness(), macSet: (value: Double, at: Double)?
+    private var clock: Double { ProcessInfo.processInfo.systemUptime }
+    var trace: (String) -> Void = { _ in }
     private var volumeListener: (AudioObjectID, AudioObjectPropertyListenerBlock)?
 
     /// Stops of the latency slider: 100, 110, 125 (the default), 150, 200 (survives AirDrop) and 270 ms (for a weak network).
@@ -42,32 +60,46 @@ final class Engine: ObservableObject {
     /// While a broken link is trying again, its problem stays visible.
     func state(_ id: String) -> LinkState? {
         guard let l = links[id] else { return nil }
+        if l.blocks > 0, l.blocks < Self.sureBlocked { return .connecting }
         if l.state == .connecting, let p = l.lastProblem { return .problem(p) }
         return l.state
     }
     var playing: [Speaker] { shown.filter { links[$0.id]?.state == .on } }
     /// Chosen speakers in the order of choice. One that is not in the network now is still listed.
-    var shown: [Speaker] { chosen.map { id in speakers.first { $0.id == id } ?? Speaker(id: id, name: id, host: "", port: 0, model: defaults.string(forKey: "model." + id) ?? "", color: defaults.string(forKey: "color." + id) ?? "") } }
+    var shown: [Speaker] { chosen.map(known) }
+    /// Everything in the network and the chosen speakers that are not there now.
+    var listed: [Speaker] { speakers + shown.filter { s in !speakers.contains { $0.id == s.id } } }
+    private func known(_ id: String) -> Speaker {
+        func old(_ key: String) -> String { defaults.string(forKey: key + "." + id) ?? "" }
+        return speakers.first { $0.id == id } ?? Speaker(id: id, name: id, host: "", port: 0, model: old("model"), color: old("color"), pair: old("pair"), pairName: old("pairName"))
+    }
+    /// The speaker itself, or both HomePods of its stereo pair.
+    private func unit(_ id: String) -> [String] { listed.units.first { $0.contains { $0.id == id } }?.map(\.id) ?? [id] }
     /// Loudness of the sound that is being sent, 0 to 1.
     func level() -> Double { meter?.level ?? (demoLevel ?? 0) }
     private var demoLevel: Double?
     var problem: String? { shown.lazy.compactMap { if case .problem(let m)? = self.state($0.id) { return m }; return nil }.first }
 
     /// macOS keeps PodLine out of the local network, so the window offers the settings.
-    var isBlocked: Bool { isOn && links.values.contains { $0.isBlocked } }
+    var isBlocked: Bool { isOn && links.values.contains { $0.blocks >= Self.sureBlocked } }
+    /// After an update macOS refuses the new copy for a few seconds and then lets it in, so the first refusals don't count.
+    private static let sureBlocked = 4
 
     init() {
         moveOldSettings()
         advance = defaults.object(forKey: "advance") as? Double ?? 145
         advance = Self.stops[stop]
         chosen = defaults.stringArray(forKey: "speakers") ?? []
+        glow = defaults.string(forKey: "glow").flatMap(Glow.init) ?? glow; glowEvery = defaults.integer(forKey: "glowEvery"); glowIsOn = !defaults.bool(forKey: "glowIsOff")
+        glowBrightness = defaults.object(forKey: "glowBrightness") as? Double ?? 1; glowSaturation = defaults.object(forKey: "glowSaturation") as? Double ?? 1
         restoreVolumeAfterCrash()
         let auto = CommandLine.arguments.contains("--on")
         discovery.onFound = { [weak self] s in
             guard let self else { return }
             speakers.removeAll { $0.id == s.id }; speakers.append(s); speakers.sort { ($0.kind == .other ? 1 : 0, $0.name) < ($1.kind == .other ? 1 : 0, $1.name) }
-            defaults.set(s.model, forKey: "model." + s.id); defaults.set(s.color, forKey: "color." + s.id)
+            defaults.set(s.model, forKey: "model." + s.id); defaults.set(s.color, forKey: "color." + s.id); defaults.set(s.pair, forKey: "pair." + s.id); defaults.set(s.pairName, forKey: "pairName." + s.id)
             if chosen.isEmpty, s.kind != .other { chosen = [s.id] }
+            if unit(s.id).contains(where: chosen.contains) { choose(s.id, true) }          // the other half of a chosen pair
             if auto, !isOn, chosen.contains(s.id) { toggle(true) } else if isOn, chosen.contains(s.id), case .problem? = links[s.id]?.state { connect(s.id) }
         }
         discovery.onLost = { [weak self] n in self?.speakers.removeAll { $0.id == n } }
@@ -82,6 +114,8 @@ final class Engine: ObservableObject {
             guard let self else { return }
             let up = isInterfaceUp("awdl0"); if up != airDropActive { airDropActive = up }
             guard isOn else { return }
+            if let sounding = meter?.isSounding, let now = song.update(sounding) { tellAll(now) }
+            if glowEvery > 0, glowIsOn, song.isOn, playing.contains(where: { $0.kind != .other }) { glowAge += 1; if glowAge >= glowEvery { glow = glow.next } }
             let sum = links.values.reduce(0) { $0 + ($1.sender?.stats.resendRequests ?? 0) }; if sum != resends { resends = sum }
             audioQueue.async { [weak self] in let n = self?.audio?.capture.underruns ?? 0; DispatchQueue.main.async { if let self, self.gaps != n { self.gaps = n } } }
         }
@@ -93,8 +127,9 @@ final class Engine: ObservableObject {
     }
     /// The last chosen speaker stays chosen.
     func choose(_ id: String, _ on: Bool) {
-        if on, !chosen.contains(id) { chosen.append(id); if isOn { connect(id) } }
-        if !on, chosen.count > 1 { chosen.removeAll { $0 == id }; disconnect(id) }
+        let ids = unit(id)
+        if on { for i in ids where !chosen.contains(i) { chosen.append(i); if isOn { connect(i) } } }
+        else if !chosen.allSatisfy(ids.contains) { chosen.removeAll(where: ids.contains); ids.forEach(disconnect) }
     }
 
     // MARK: Links
@@ -106,22 +141,24 @@ final class Engine: ObservableObject {
 
     private func connect(_ id: String) {
         dropSender(id); counter += 1
-        let token = counter, adv = advance
-        links[id] = Link(token: token, lastProblem: links[id]?.lastProblem, isBlocked: links[id]?.isBlocked ?? false)
+        let token = counter, adv = advance, track = light.track, lit = follows(id)
+        links[id] = Link(token: token, lastProblem: links[id]?.lastProblem, blocks: links[id]?.blocks ?? 0)
         guard let sp = speakers.first(where: { $0.id == id }) else { failed(id, token, PodError(String(localized: "Looking for the speaker"))); return }
         queue(id).async { [weak self] in
             do {
                 let s = try Sender(host: sp.host, port: sp.port, settings: SenderSettings(advanceMs: adv, warmup: 300))
                 s.onFailure = { e in DispatchQueue.main.async { self?.failed(id, token, e) } }
+                s.onEvent = { m in DispatchQueue.main.async { self?.said(id, m) } }
                 guard let shared = try self?.sharedAudio(for: id, token) else { s.stop(); return }
                 try s.start(align: shared.slot) { _, t, out in shared.read(at: t, out) }
+                if sp.kind != .other { _ = try? s.announce(track, playing: lit) }
                 let level = max(0, min(1, (((s.info["initialVolume"] as? NSNumber)?.doubleValue ?? -15) + 30) / 30))
                 DispatchQueue.main.async {
                     guard let self else { return s.stop() }
                     guard self.links[id]?.token == token else { self.queue(id).async { s.stop() }; self.closeIfUnused(); return }
-                    self.links[id]?.sender = s; self.links[id]?.state = .on; self.links[id]?.lastProblem = nil; self.links[id]?.isBlocked = false
-                    if self.savedMacVolume == nil { self.followVolume(start: level) }
-                    self.links[id]?.offset = level - self.volume
+                    self.links[id]?.sender = s; self.links[id]?.state = .on; self.links[id]?.lastProblem = nil; self.links[id]?.blocks = 0
+                    if !self.song.isOn { self.tell(s, id, false) }
+                    self.joinVolume(id, level)
                 }
             } catch { DispatchQueue.main.async { self?.failed(id, token, error) } }
         }
@@ -156,7 +193,7 @@ final class Engine: ObservableObject {
 
     private func failed(_ id: String, _ token: Int, _ e: Error) {
         guard links[id]?.token == token, isOn else { closeIfUnused(); return }
-        dropSender(id); links[id]?.state = .problem(e.localizedDescription); links[id]?.lastProblem = e.localizedDescription; links[id]?.isBlocked = (e as? PodError)?.isBlocked ?? false; closeIfUnused()
+        dropSender(id); links[id]?.state = .problem(e.localizedDescription); links[id]?.lastProblem = e.localizedDescription; links[id]?.blocks = (e as? PodError)?.isBlocked == true ? (links[id]?.blocks ?? 0) + 1 : 0; closeIfUnused()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if let self, isOn, links[id]?.token == token { connect(id) } }
     }
 
@@ -166,11 +203,67 @@ final class Engine: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in if let self, isOn, relink == r { chosen.forEach(connect) } }
     }
 
+    // MARK: Light and touch
+
+    private func tell(_ s: Sender, _ id: String, _ isPlaying: Bool) {
+        guard isApple(id) else { return }
+        let now = isPlaying && follows(id)
+        trace("tell playing: \(now)")
+        queue(id).async { _ = try? s.announce(playing: now) }
+    }
+    private func tellAll(_ isPlaying: Bool) { for (id, l) in links { if let s = l.sender { tell(s, id, isPlaying) } } }
+    /// New colours reach the speakers while the sound plays.
+    private func showGlow(state: Bool = false) {
+        guard isOn else { return }
+        let t = light.track
+        for (id, l) in links { if let s = l.sender, isApple(id) { let now = song.isOn && follows(id); queue(id).async { [weak self] in
+            let code = (try? s.describe(t, playing: now)) ?? 0; if state { _ = try? s.announce(playing: now) }
+            DispatchQueue.main.async { self?.trace("colors: \(code), light: \(now)") }
+        } } }
+    }
+    private func isApple(_ id: String) -> Bool { known(id).kind != .other }
+    /// The lamp shines only while the speaker thinks that a song plays. With the light off the speaker is told of a pause. A speaker without a lamp always hears the truth.
+    private func follows(_ id: String) -> Bool { glowIsOn || !known(id).hasLight }
+
+    /// Messages from a speaker: a touch on its top or a new volume.
+    private func said(_ id: String, _ m: [String: Any]) {
+        trace("message: \(m["type"] ?? "?") \(m["value"] as? String ?? "")\(newVolume(m).map { " volume \($0)" } ?? "")")
+        guard isOn, links[id]?.sender != nil else { return }
+        if let b = MacPlayer.Button(message: m) { touched(b, id) } else if let v = newVolume(m) { heard(id, v) }
+    }
+    private func touched(_ b: MacPlayer.Button, _ id: String) {
+        guard touches.accepts(from: id, at: clock) else { return trace("touch: \(b), the same one again") }
+        guard [.play, .pause, .toggle].contains(b) else { trace("touch: \(b)"); MacPlayer.press(b); return }
+        // A speaker that was told of a pause always asks to play, so the Mac decides what the touch means.
+        let on = b == .toggle || !follows(id) ? !song.isOn : b == .play
+        trace("touch: \(b), so \(on ? "play" : "pause")"); MacPlayer.press(b == .toggle ? .toggle : on ? .play : .pause)
+        if song.expect(on) { tellAll(on) }                                       // the other speakers know it at once
+    }
+
     // MARK: Volume. The volume keys of the Mac control the speakers. The Mac volume is restored on switching off.
 
     private static var volumeAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
     private static func setVolume(_ d: AudioObjectID, _ v: Float) { var a = volumeAddress, v = v; AudioObjectSetPropertyData(d, &a, 0, nil, 4, &v) }
     private static func getVolume(_ d: AudioObjectID) -> Float? { audioProperty(d, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput, Float(0)) }
+
+    /// A speaker keeps its own volume when it joins. One speaker or one pair moves the slider, several of them keep their difference.
+    private func joinVolume(_ id: String, _ level: Double) {
+        let others = playing.map(\.id).filter { $0 != id }, partner = unit(id).first(where: others.contains)
+        if savedMacVolume == nil, others.isEmpty { followVolume(start: level) } else if others.isEmpty, shown.units.count == 1 { show(level) }
+        loudness.join(id, level: level, common: volume, partner: partner)
+        if partner != nil { sendVolume(to: [id]) }
+    }
+    private func heard(_ id: String, _ level: Double) {
+        let answer = loudness.heard(id, level, common: volume, unit: unit(id), playing: playing.map(\.id), at: clock); trace("volume \(level): \(answer)")
+        switch answer {
+        case .ours: break
+        case .later: DispatchQueue.main.asyncAfter(deadline: .now() + Loudness.settling + 0.05) { [weak self] in if let self, isOn, let l = loudness.takeLate(id) { heard(id, l) } }
+        case .changed(let common, let others): if let common { show(common) }; if !others.isEmpty { sendVolume(to: others) }
+        }
+    }
+    /// Moves the slider and the Mac volume without a word to the speakers.
+    private func show(_ level: Double) { quiet = true; volume = level; quiet = false; setMac(level) }
+    private func setMac(_ level: Double) { if let v = savedMacVolume { macSet = (level, clock); Self.setVolume(v.device, Float(level)) } }
 
     private func followVolume(start: Double) {
         quiet = true; volume = start; quiet = false
@@ -178,23 +271,23 @@ final class Engine: ObservableObject {
         guard let now = Self.getVolume(device) else { return }
         savedMacVolume = (device, now)
         if let uid = audioString(device, kAudioDevicePropertyDeviceUID) { defaults.set(["device": uid, "value": now], forKey: "macVolume") }
-        Self.setVolume(device, Float(start))
+        setMac(start)
         let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self, let v = Self.getVolume(device), abs(Double(v) - volume) > 0.004 else { return }
+            if let m = macSet, clock - m.at < 1, abs(Double(v) - m.value) < 0.03 { return }        // the Mac only rounds what PodLine has set
             quiet = true; volume = Double(v); quiet = false; sendVolume()
         }
         var a = Self.volumeAddress
         AudioObjectAddPropertyListenerBlock(device, &a, .main, b); volumeListener = (device, b)
     }
     private func applyVolume() {
-        if let v = savedMacVolume { Self.setVolume(v.device, Float(volume)) }
-        sendVolume()
+        setMac(volume); sendVolume()
     }
     /// Speakers keep their difference in loudness when the common volume changes.
-    private func sendVolume() {
-        for (id, link) in links {
+    private func sendVolume(to some: [String]? = nil) {
+        for (id, link) in links where some?.contains(id) ?? true {
             guard let s = link.sender else { continue }
-            let v = volume < 0.005 ? 0 : max(0, min(1, volume + link.offset))
+            let v = loudness.level(of: id, common: volume); loudness.sending(id, v, forPair: some != nil, at: clock)
             queue(id).async { s.setVolume(v < 0.005 ? -144 : v * 30 - 30) }
         }
     }
@@ -220,9 +313,9 @@ final class Engine: ObservableObject {
 
     #if LAB
     /// Fixed state for pictures of the window.
-    init(demo: [Speaker], states: [LinkState], advance: Double = 160, isBlocked: Bool = false) {
-        saves = false; speakers = demo; chosen = demo.map(\.id); self.advance = advance; isOn = !states.isEmpty; airDropActive = false; volume = 0.42; demoLevel = 1
-        for (s, st) in zip(demo, states) { links[s.id] = Link(state: st, isBlocked: isBlocked) }
+    init(demo: [Speaker], states: [LinkState], advance: Double = 160, isBlocked: Bool = false, glow: Glow = .fruit, every: Int = 0) {
+        saves = false; self.glow = glow; glowEvery = every; speakers = demo; chosen = demo.map(\.id); self.advance = advance; isOn = !states.isEmpty; airDropActive = false; volume = 0.42; demoLevel = 1
+        for (s, st) in zip(demo, states) { links[s.id] = Link(state: st, blocks: isBlocked ? Self.sureBlocked : 0) }
     }
     #endif
 }

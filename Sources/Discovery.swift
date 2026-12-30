@@ -6,11 +6,16 @@ struct Speaker: Identifiable, Hashable {
     enum Kind: String { case mini, homepod, homeview, other }
     let id: String, name: String, host: String, port: UInt16
     var model = "", color = ""
+    /// The same for both HomePods of a stereo pair, empty for a single speaker.
+    var pair = "", pairName = ""
     var kind: Kind {
         if model.hasPrefix("HomeAccessory17,") { return .homeview }
         if ["AudioAccessory5,1", "AudioAccessory11,1"].contains(model) { return .mini }
         return model.hasPrefix("AudioAccessory") ? .homepod : .other
     }
+
+    /// The first big HomePod has no Sound Glow, and HomeView has a screen instead of the lamp.
+    var hasLight: Bool { kind == .mini || kind == .homepod && !model.hasPrefix("AudioAccessory1,") }
 
     /// Name of the finish, by the code that the speaker announces. The codes are the ones macOS uses in its own list of devices.
     var finish: String {
@@ -46,7 +51,8 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
         let model = text("model"), me = (SCDynamicStoreCopyLocalHostName(nil) as String?)?.lowercased()
         guard let h = s.hostName, model.hasPrefix("AudioAccessory") || Speaker.canPlay(features: text("features")) else { return }
         if let me, h.lowercased().hasPrefix(me + ".local") { return }                  // this Mac is an AirPlay receiver too
-        onFound(Speaker(id: s.name, name: s.name, host: h, port: UInt16(s.port), model: model, color: text("c")))
+        let pod = model.hasPrefix("AudioAccessory")                                    // an Apple TV with HomePods as its speakers has the same mark
+        onFound(Speaker(id: s.name, name: s.name, host: h, port: UInt16(s.port), model: model, color: text("c"), pair: pod ? text("tsid") : "", pairName: pod ? text("gpn") : ""))
     }
     func netService(_ s: NetService, didNotResolve e: [String: NSNumber]) { pending.remove(s) }
 }

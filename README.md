@@ -11,6 +11,7 @@ Dead simple macOS menu bar app that plays all Mac sound on a HomePod with low la
 - Lossless 16-bit/44.1 kHz stereo over AirPlay 2
 - No audio driver, no admin password (except for the optional Wi-Fi fix)
 - The volume keys of the Mac control the HomePod
+- The top of the HomePod glows with the music in one of eight color sets, and a touch on it pauses the player on the Mac
 - The menu shows your speakers in their real colors
 - One or several speakers at once: HomePod, HomePod mini, HomeView and other AirPlay 2 speakers that pair without a code
 - English, Spanish and Russian
@@ -50,9 +51,20 @@ This switch keeps them off while PodLine is running. The idea is taken from my o
 
 Note: AirDrop, Handoff, Apple Watch unlock and the search for AirPlay devices may not work while the switch is on.
 
+## Light and touch
+
+The light needs Sound Glow: turn it on for the HomePod in the Home app (HomePod software 27.2 or later). The HomePod takes the colors from the album cover, but macOS doesn't give the cover to other apps. So PodLine sends its own picture instead. The menu has one switch for the light. The round button next to it opens the colors: eight sets, brightness, saturation, and an automatic change every 10 seconds, 30 seconds, minute or 5 minutes. HomeView and the first big HomePod don't have Sound Glow.
+
+A touch on the top pauses the music and plays it again, a double touch goes to the next song. It works with players that react to the media keys of the Mac. I tested it with TIDAL.
+
 ## If PodLine loses the speaker
 
-Sometimes macOS blocks PodLine in the local network although the settings show the access as allowed. I saw it right after switching between users on the Mac. PodLine tells you when this happens and offers a button that opens the settings: go to Privacy & Security > Local Network, then turn PodLine off and on again. If this doesn't help, restart the Mac.
+Sometimes macOS blocks PodLine in the local network although the settings show the access as allowed. I got this when I had several copies of the app on the Mac: macOS mixes them up. PodLine tells you when this happens and offers a button that opens the settings. Go to Privacy & Security > Local Network, then:
+
+- If there is one PodLine in the list, turn it off and on again.
+- If there are several, remove them all with the − button (macOS 27.2 or later) and allow the access when macOS asks again.
+
+If this doesn't help, restart the Mac.
 
 ## What I couldn't test
 

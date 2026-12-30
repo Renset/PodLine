@@ -9,12 +9,16 @@ struct SenderStats {
 class AirPlaySession {
     let rtsp: RTSPClient, host: String
     let lock = NSLock()
+    /// One sender for all speakers. The halves of a stereo pair must not take PodLine for two devices that compete for them.
+    static let me = "02:" + (0..<5).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined(separator: ":"), myID = UUID().uuidString
     var _stats = SenderStats()
     private var alive = true
     private var event: TCPSocket?
     private(set) var info: [String: Any] = [:]
     var onLog: (String) -> Void = { _ in }
     var onFailure: (Error) -> Void = { _ in }
+    /// Messages from the speaker: touches on its top and changes of its volume.
+    var onEvent: ([String: Any]) -> Void = { _ in }
 
     var stats: SenderStats { lock.withLock { _stats } }
     var isAlive: Bool { lock.withLock { alive } }
@@ -30,10 +34,9 @@ class AirPlaySession {
 
     /// First SETUP: tells the speaker who we are and which clock we use.
     func openSession(_ timing: [String: Any]) throws {
-        let mac = "02:" + (0..<5).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined(separator: ":")
         let r = try rtsp.plist("SETUP", [
-            "deviceID": mac, "macAddress": mac, "sessionUUID": UUID().uuidString,
-            "isMultiSelectAirPlay": true, "groupContainsGroupLeader": false, "senderSupportsRelay": false,
+            "deviceID": Self.me, "macAddress": Self.me, "sessionUUID": UUID().uuidString,
+            "isMultiSelectAirPlay": true, "groupContainsGroupLeader": false, "senderSupportsRelay": true,
             "model": "Mac15,6", "name": "PodLine", "osName": "macOS", "osVersion": "27.3", "osBuildVersion": "26C91",
             "sourceVersion": "1005.13.2", "statsCollectionEnabled": false,
         ].merging(timing) { $1 })
@@ -64,7 +67,7 @@ class AirPlaySession {
         while isAlive {
             Thread.sleep(forTimeInterval: 2)
             guard isAlive else { return }
-            do { try rtsp.request("POST", "/feedback", timeout: 6, check: false) } catch { fail(error); return }
+            do { try rtsp.request("POST", "/feedback", timeout: 6, check: false) } catch { onLog("feedback failed"); fail(error); return }
         }
     }
 
@@ -77,11 +80,12 @@ class AirPlaySession {
                 guard let chunk = try s.receive(timeout: 1) else { continue }
                 buf += try f.open(chunk)
                 while let r = RTSPClient.parse(&buf) {
-                    onLog("event: \(RTSPClient.decode(r.body).keys.sorted())")
+                    let message = RTSPClient.decode(r.body)
                     let c = r.headers["cseq"].map { "CSeq: \($0)\r\n" } ?? ""
                     try s.send(f.seal(Data("RTSP/1.0 200 OK\r\nContent-Length: 0\r\n\(c)\r\n".utf8)))
+                    onEvent(message)
                 }
-            } catch { fail(error); return }
+            } catch { onLog("event channel failed"); fail(error); return }
         }
     }
 }

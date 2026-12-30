@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Renders one speaker at a time on the processor (GPU=1 for the graphics chip). Stops by itself when the Mac runs low on memory.
-# Usage: tools/render.sh <mini|homepod|homeview> <on|off|shadow> <file.png> [size] [samples] [color]
+# Usage: tools/render.sh <mini|homepod|homeview> <on|off|shadow|light|light0|light1|light2|glass> <file.png> [size] [samples] [color]
 cd "${0:A:h}/.."
 blender=${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}
 free() { memory_pressure -Q | awk '/free percentage/{print $NF+0}' }

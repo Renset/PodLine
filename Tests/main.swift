@@ -1,12 +1,12 @@
 // Tests without sound and without a HomePod: pretend speakers on this Mac answer like real ones and check what they receive.
 // Run: Tests/run.sh
 import CryptoKit
-import Foundation
+import AppKit
 setvbuf(stdout, nil, _IOLBF, 0)
 
 final class Fake {
     let listener: Int32, port: UInt16, udp = try! UDPSocket(), ctl = try! UDPSocket()
-    var requests = [String](), shk = Data(), volumes = [String]()
+    var requests = [String](), shk = Data(), volumes = [String](), commands = [[String: Any]](), hellos = [[String: Any]]()
     var stop = false
     init() {
         let fd = socket(AF_INET, SOCK_STREAM, 0); listener = fd; var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
@@ -46,6 +46,8 @@ final class Fake {
                 }
                 requests.append(line.contains("/info") ? "GET /info" : line.contains("/feedback") ? "feedback" : method)
                 let d = RTSPClient.decode(r.body); var out: [String: Any] = [:]
+                if line.contains("/command") { commands.append(d) }
+                if method == "SETUP", d["streams"] == nil { hellos.append(d) }
                 if method == "SETUP", let s = (d["streams"] as? [[String: Any]])?.first {
                     shk = s["shk"] as! Data; out = ["streams": [["type": 96, "dataPort": Int(udp.port), "controlPort": Int(ctl.port)]]]
                 }
@@ -105,6 +107,8 @@ func severalSpeakers() throws {
     let worst = both.map { abs(a.packets[$0]! - b.packets[$0]!) * 1000 }.max() ?? .infinity
     check(both.count > 200 && worst < 0.1, String(format: "same sound at the same time: %d packets, largest difference %.3f ms", both.count, worst))
     check(made <= n.count + 40, "the sound is captured once for both: \(made) packets made")
+    let who = fakes.compactMap(\.hellos.first)
+    check(who.count == 2 && who[0]["deviceID"] as? String == who[1]["deviceID"] as? String && who[0]["sessionUUID"] as? String != who[1]["sessionUUID"] as? String, "both speakers see one sender with two sessions")
     check(stats.allSatisfy { $0.sendErrors == 0 }, "no send errors, late packets: \(stats.map(\.lateSends))")
 }
 
@@ -141,6 +145,111 @@ func errors() {
     do { _ = try TCPSocket(host: "127.0.0.1", port: 9); check(false, "a closed port gives an error") } catch { check((error as? PodError)?.isBlocked == false, "a closed port is an ordinary error") }
 }
 
-devices(); errors()
-do { try severalSpeakers(); try oneLeaves() } catch { check(false, error.localizedDescription) }
+/// What the speaker hears about the track, and in which order.
+func nowPlaying() throws {
+    let fake = Fake(), s = try Sender(host: "127.0.0.1", port: fake.port), picture = Track.picture([.red, .blue], side: 64)
+    check(try s.announce(Track(title: "Song", artist: "Band", picture: picture), playing: true) == [200, 200, 200, 200, 200], "the speaker takes the description")
+    try s.announce(playing: false); let other = Track.picture([.green], side: 64); try s.describe(Track(title: "Song", artist: "Band", picture: other), playing: true); s.stop(); fake.stop = true
+    let last = (fake.commands.last?["params"] as? [String: Any])?["params"] as? [String: Any] ?? [:], c = Array(fake.commands.dropLast()), p = c.map { $0["params"] as? [String: Any] ?? [:] }, info = p[1]["params"] as? [String: Any] ?? [:], key = "kMRMediaRemoteNowPlayingInfo"
+    check(c.dropFirst().map { $0["type"] as? String ?? "" } == ["updateMRNowPlayingInfo", "updateMRSupportedCommands", "updateMRPlaybackState", "updateMRNowPlayingClient", "updateMRPlaybackState"], "messages go in the right order")
+    check(info[key + "Title"] as? String == "Song" && info[key + "ArtworkData"] as? Data == picture && picture?.prefix(2) == Data([0xFF, 0xD8]), "title and picture arrive")
+    let tracks = Glow.allCases.map { Light(glow: $0).track }, all = sequence(first: Glow.fruit) { $0.next == .fruit ? nil : $0.next }.map { $0 }
+    check(Set(tracks).count == 8 && tracks.allSatisfy { ($0.picture?.count ?? 0) > 2000 } && all == Glow.allCases, "eight sets of colors follow each other")
+    let hue = { (c: [NSColor]) in c.map { ($0.hueComponent * 360).rounded() } }, plain = Glow.ocean.colors
+    let dark = Glow.ocean.colors(brightness: 0.1, saturation: 1), soft = Glow.ocean.colors(brightness: 1, saturation: 0.5), gray = Glow.ocean.colors(brightness: 1, saturation: 0)
+    check(zip(dark, plain).allSatisfy { $0.brightnessComponent < $1.brightnessComponent * 0.11 && abs($0.saturationComponent - $1.saturationComponent) < 0.01 }, "brightness keeps the saturation")
+    check(zip(soft, plain).allSatisfy { abs($0.saturationComponent - $1.saturationComponent / 2) < 0.01 && abs($0.brightnessComponent - $1.brightnessComponent) < 0.01 } && hue(soft) == hue(plain) && gray.allSatisfy { $0.saturationComponent < 0.01 }, "saturation keeps the brightness and the hue")
+    let art = URL(fileURLWithPath: "Resources"), load = { (n: String) in NSImage(contentsOf: art.appendingPathComponent(n + ".heic")) ?? NSImage(contentsOf: art.appendingPathComponent(n + ".png")) }
+    let finishes = try! FileManager.default.contentsOfDirectory(atPath: art.path).filter { $0.hasSuffix("-off.heic") }.map { String($0.dropLast(9)) }
+    let painted = finishes.filter { f in
+        let kind = String(f.prefix { $0 != "-" })
+        let lights = (kind == "homeview" ? ["-light"] : ["-light0", "-light1", "-light2"]).compactMap { load(kind + $0) }
+        guard let off = load(f + "-off"), let white = load(kind + "-white-off"), let glass = load(kind + "-glass"), let lamp = Lamp(off: off, white: white, lights: lights, glass: glass, isScreen: kind == "homeview") else { return false }
+        let l = Light(glow: .ocean).linear; return lamp.image(kind == "homeview" ? l : Flow.colors(l, at: 0)) != nil
+    }
+    // The glass of a HomePod may get a colour, but in no place may it get dark. Measured by the brightest channel: a tinted glass loses some of it when the light has the opposite colour, a white one doesn't.
+    var darkest = (white: 1.0, tinted: 1.0)
+    for f in finishes where !f.hasPrefix("homeview") {
+        let kind = String(f.prefix { $0 != "-" }), lamp = Lamp(off: load(f + "-off")!, white: load(kind + "-white-off")!, lights: (0..<3).map { load("\(kind)-light\($0)")! }, glass: load(kind + "-glass")!, isScreen: false)!
+        func pixels(_ c: [SIMD3<Float>]) -> [UInt8] { let d = lamp.image(c)!.dataProvider!.data! as Data; return [UInt8](d) }
+        let off = pixels([SIMD3<Float>](repeating: .zero, count: 9))
+        for g in Glow.allCases { for b in [0.1, 0.4, 1] {
+            let lit = pixels(Flow.colors(Light(glow: g, brightness: b).linear, at: 7))
+            for i in stride(from: 0, to: off.count, by: 4) where off[i + 3] == 255 { let was = off[i..<i + 3].max()!, now = lit[i..<i + 3].max()!; if was > 60 { let r = Double(now) / Double(was); if f.hasSuffix("-white") { darkest.white = min(darkest.white, r) } else { darkest.tinted = min(darkest.tinted, r) } } }
+        } }
+    }
+    check(darkest.white > 0.92 && darkest.tinted > 0.78, String(format: "the light never makes the glass dark: at least %.2f of its brightness on white, %.2f on tinted ones", darkest.white, darkest.tinted))
+    let one = Light(glow: .neon).linear, times = stride(from: 0.0, to: 600, by: 0.1).map { Flow.colors(one, at: $0) }
+    let step = zip(times, times.dropFirst()).map { a, b in zip(a, b).map { let d = $0 - $1; return max(abs(d.x), abs(d.y), abs(d.z)) }.max()! }.max()!
+    let mix = times.map { $0[0] }, spread = mix.map(\.x).max()! - mix.map(\.x).min()!
+    check(times.allSatisfy { $0.count == 9 && $0.allSatisfy { $0.min() >= 0 && $0.max() <= 1.001 } } && step < 0.12 && spread > 0.25, "colors flow without jumps: step \(step), spread \(spread)")
+    check(painted.count == finishes.count && finishes.count == 15, "the light can be painted on every finish: \(painted.count) of \(finishes.count)")
+    check(last[key + "ArtworkData"] as? Data == other && last[key + "UniqueIdentifier"] as? Int != info[key + "UniqueIdentifier"] as? Int, "new colors arrive as a new track")
+    check((p[2]["mrSupportedCommandsFromSender"] as? [Data])?.count == 5 && p[3]["mrPlaybackState"] as? Int == 1 && p[5]["mrPlaybackState"] as? Int == 2, "buttons and pause arrive")
+    let hello = p[0]["data"] as? Data ?? Data()
+    check(hello.count > 130 && Int(hello[0] & 127) | Int(hello[1]) << 7 == hello.count - 2, "the introduction has the right length: \(hello.count) bytes")
+}
+
+func touches() {
+    let names = ["play", "paus", "plps", "nitm", "pitm"]
+    check(names.compactMap { MacPlayer.Button(message: ["type": "sendMediaRemoteCommand", "value": $0]) } == [.play, .pause, .toggle, .next, .previous], "touches become buttons")
+    check(MacPlayer.Button(message: ["type": "updateInfo", "value": "play"]) == nil && MacPlayer.Button(message: ["type": "sendMediaRemoteCommand", "value": "dvlc"]) == nil, "other messages press nothing")
+    var t = Touches(); let taps: [(String, Double)] = [("a", 0), ("b", 0.05), ("a", 0.4), ("a", 0.6), ("b", 0.9), ("b", 3)]
+    check(taps.map { t.accepts(from: $0.0, at: $0.1) } == [true, false, true, true, false, true], "a touch that both halves of a pair report counts once, a double touch counts twice")
+    var e = Playing(); let paused = e.expect(false), ringing = [true, true, false, false, false].map { e.update($0) }, again = e.expect(true), slow = [false, false, false, false, true].map { e.update($0) }
+    check(paused && again && e.isOn && (ringing + slow).allSatisfy { $0 == nil }, "after a touch the state is right at once and the end of the sound doesn't turn it back")
+    var w = Playing(); _ = w.expect(false); check([true, true, true, true].map { w.update($0) } == [nil, nil, nil, true], "if the player ignores the pause, the state comes back")
+    var p = Playing(); let changes = [true, false, false, true, false, false, false, false, false, true].map { p.update($0) }
+    func sounds(_ v: Int16) -> Bool { let b = Broadcast { $0.update(repeating: v, count: 704) }; var o = [Int16](repeating: 0, count: 704); b.read(at: b.slot(after: Clock.now()), &o); return b.isSounding }
+    check(sounds(30) && !sounds(0), "a quiet place in a song is sound, silence is not")
+    check(changes == [nil, nil, nil, nil, nil, nil, nil, false, nil, true], "a pause is noticed after 4 s and the sound at once")
+}
+
+/// The announcements are from real speakers of other people: a stereo pair in one room and a single speaker.
+func pairs() {
+    func pod(_ n: String, _ pair: String, _ name: String = "") -> Speaker { Speaker(id: n, name: n, host: "", port: 0, model: "AudioAccessory5,1", pair: pair, pairName: name) }
+    let all = [pod("Left", "EAFA", "Office"), pod("Kitchen", ""), pod("Right", "EAFA", "Office"), pod("Hall", "")]
+    check(all.units.map { $0.map(\.id) } == [["Left", "Right"], ["Kitchen"], ["Hall"]] && all.units.map(\.unitName) == ["Office", "Kitchen", "Hall"], "a stereo pair is one speaker with one name")
+    check([pod("Left", "EAFA", "Office")].units.map(\.unitName) == ["Left"], "half a pair keeps its own name")
+}
+
+func volumes() {
+    func say(_ v: Any, inside: Bool = false) -> Double? { newVolume(["type": "sendMediaRemoteCommand", "value": "dvlc"].merging(inside ? ["params": ["volume": v]] : ["volume": v]) { $1 }) }
+    check(say(0.25) == 0.25 && say(1) == 1 && say(0) == 0 && say(0.5, inside: true) == 0.5 && say(-15.0) == 0.5 && say(-144) == 0, "a new volume is understood")
+    check(say(40) == nil && say("loud") == nil && newVolume(["type": "sendMediaRemoteCommand", "value": "paus", "volume": 0.3]) == nil && newVolume(["type": "updateInfo", "value": ["volume": 0.3]]) == nil, "nothing else is taken for a volume")
+
+    var one = Loudness(); one.join("a", level: 0.4, common: 0.4, partner: nil)
+    check(one.heard("a", 0.5, common: 0.4, unit: ["a"], playing: ["a"], at: 10) == .changed(common: 0.5, tell: []) && one.level(of: "a", common: 0.5) == 0.5, "one speaker: the slider follows it")
+    // The slider goes from 0.5 to 0.8 while the speaker repeats every step a moment later.
+    var echo = [Loudness.Answer](); for i in 0...6 { let t = 20 + Double(i) * 0.05; one.sending("a", 0.5 + Double(i) * 0.05, at: t); if i > 1 { echo.append(one.heard("a", 0.5 + Double(i - 2) * 0.05, common: 0.5 + Double(i) * 0.05, unit: ["a"], playing: ["a"], at: t + 0.01)) } }
+    check(echo.allSatisfy { $0 == .later } && one.heard("a", 0.8, common: 0.8, unit: ["a"], playing: ["a"], at: 20.5) == .ours && one.takeLate("a") == nil, "the slider doesn't jump back while it is being moved")
+    check(one.heard("a", 0.6, common: 0.8, unit: ["a"], playing: ["a"], at: 20.7) == .later && one.takeLate("a") == 0.6 && one.heard("a", 0.6, common: 0.8, unit: ["a"], playing: ["a"], at: 21.4) == .changed(common: 0.6, tell: []), "a touch right after the slider isn't lost")
+
+    var two = Loudness(); two.join("a", level: 0.4, common: 0.4, partner: nil); two.join("b", level: 0.6, common: 0.4, partner: nil)
+    check(abs(two.level(of: "b", common: 0.5) - 0.7) < 1e-9 && two.level(of: "b", common: 0) == 0 && two.level(of: "b", common: 0.9) == 1, "two speakers keep their difference")
+    check(two.heard("b", 0.3, common: 0.4, unit: ["b"], playing: ["a", "b"], at: 5) == .changed(common: nil, tell: []) && two.level(of: "a", common: 0.4) == 0.4 && abs(two.level(of: "b", common: 0.5) - 0.4) < 1e-9, "two speakers: a touch changes only one of them")
+    check(two.heard("b", 0.9, common: 0.4, unit: ["b"], playing: ["b"], at: 9) == .changed(common: 0.9, tell: []) && two.level(of: "b", common: 0.9) == 0.9, "the last one left takes the slider")
+
+    var pair = Loudness(); pair.join("l", level: 0.4, common: 0.4, partner: nil); pair.join("r", level: 0.7, common: 0.4, partner: "l")
+    check(pair.level(of: "r", common: 0.4) == 0.4, "the halves of a pair are equally loud")
+    let first = pair.heard("l", 0.5, common: 0.4, unit: ["l", "r"], playing: ["l", "r"], at: 30); pair.sending("r", 0.5, forPair: true, at: 30)
+    let same = pair.heard("r", 0.5, common: 0.5, unit: ["l", "r"], playing: ["l", "r"], at: 30.1), held = pair.heard("l", 0.55, common: 0.5, unit: ["l", "r"], playing: ["l", "r"], at: 30.2)
+    check(first == .changed(common: 0.5, tell: ["r"]) && same == .ours && held == .changed(common: 0.55, tell: ["r"]), "a touch on one half changes both, also while the finger stays on it")
+    // Speakers that always answer with a little more than they were told: the volume must not creep up.
+    var odd = Loudness(), common = 0.4, told = 0, next: [(id: String, level: Double)] = [("l", 0.5)]
+    odd.join("l", level: 0.4, common: 0.4, partner: nil); odd.join("r", level: 0.4, common: 0.4, partner: "l")
+    for step in 0..<200 {
+        guard !next.isEmpty else { break }
+        let (id, level) = next.removeFirst(), t = 50 + Double(step) * 0.1
+        if case .changed(let c, let others) = odd.heard(id, level, common: common, unit: ["l", "r"], playing: ["l", "r"], at: t) {
+            common = c ?? common; for o in others { let v = odd.level(of: o, common: common); odd.sending(o, v, forPair: true, at: t); told += 1; next.append((o, v + 0.05)) }
+        }
+    }
+    check(common == 0.5 && told == 1, "the halves of a pair don't push each other up")
+    var home = Loudness(); home.join("l", level: 0.4, common: 0.4, partner: nil); home.join("r", level: 0.4, common: 0.4, partner: "l"); home.join("k", level: 0.2, common: 0.4, partner: nil)
+    check(home.heard("r", 0.6, common: 0.4, unit: ["l", "r"], playing: ["l", "r", "k"], at: 5) == .changed(common: nil, tell: ["l"]) && abs(home.level(of: "l", common: 0.4) - 0.6) < 1e-9 && abs(home.level(of: "k", common: 0.4) - 0.2) < 1e-9, "a pair and a third speaker: the pair changes, the third one doesn't")
+}
+
+devices(); errors(); touches(); pairs(); volumes()
+do { try nowPlaying(); try severalSpeakers(); try oneLeaves() } catch { check(false, error.localizedDescription) }
 print(failures == 0 ? "all tests passed" : "\(failures) failed"); exit(failures == 0 ? 0 : 1)

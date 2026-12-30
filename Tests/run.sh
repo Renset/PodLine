@@ -4,5 +4,5 @@ set -e
 cd "${0:A:h}/.."
 python3 tools/check-strings.py
 t=$(mktemp -d); trap 'rm -rf $t' EXIT
-swiftc -O -swift-version 5 -o $t/tests Tests/main.swift Sources/{AudioProperties,Broadcast,Clock,Discovery,ModArithmetic,Pairing,RTSP,Sender,Session,Sockets}.swift
+swiftc -O -swift-version 5 -o $t/tests Tests/main.swift Sources/{AudioProperties,Broadcast,Clock,Discovery,Glow,Group,Lamp,ModArithmetic,NowPlaying,Pairing,RTSP,Sender,Session,Sockets}.swift
 $t/tests

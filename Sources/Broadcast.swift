@@ -22,6 +22,8 @@ final class Broadcast {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         return Double(max(0, min(1, 1 + 20 * log10(max(loudness, 1e-5)) / 42)))                       // -42 dB and quieter is 0
     }
+    /// False only in full silence, -80 dB. A quiet place in a song is still sound.
+    var isSounding: Bool { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return loudness > 1e-4 }
     private func measure(_ p: UnsafePointer<Int16>) {
         var rms: Float = 0
         vDSP_vflt16(p, 1, &scratch, 1, vDSP_Length(samples)); vDSP_rmsqv(scratch, 1, &rms, vDSP_Length(samples))

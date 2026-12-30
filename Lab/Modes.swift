@@ -22,6 +22,7 @@ func option(_ name: String) -> String? {
             for (k, v) in s.info.sorted(by: { $0.key < $1.key }) { print("  \(k) = \(String(describing: v).replacingOccurrences(of: "\n", with: " ").prefix(200))") }
             s.stop()
         }
+    case "hold": holdConnection(seconds: Double(option("seconds") ?? "75")!); return true
     case "gaps":
         run {
             try measureGaps(host: host, advances: (option("advance") ?? "160").components(separatedBy: ",").compactMap { Double($0) },

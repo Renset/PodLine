@@ -1,6 +1,9 @@
 #!/bin/zsh
 # Checks the updater on copies of a LAB build: OUT=<folder with PodLine.app> Tests/update.sh
-here=${0:A:h}; app=${OUT:-$here/../build}/PodLine.app; t=$(mktemp -d); trap 'rm -rf $t' EXIT
+here=${0:A:h}; app=${OUT:-$here/../build}/PodLine.app
+# An ordinary build has no `update` command and would open as a second PodLine.
+[[ $(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" $app/Contents/Info.plist) == *.lab ]] || { print "needs a build made with LAB=1"; exit 1 }
+t=$(mktemp -d); trap 'rm -rf $t' EXIT
 id=$(security find-identity -v -p codesigning | awk '/Developer ID Application/{print $2; exit}'); failed=0
 version() { /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" $1/Contents/Info.plist }
 make() { # <folder> <version> <identity>

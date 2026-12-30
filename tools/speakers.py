@@ -1,7 +1,11 @@
 # Models and renders the speakers that the PodLine menu shows. Everything is built from numbers: no photos, no Apple files.
 # Sizes come from the public spec sheets, outlines were measured on product photos.
 # All speakers stand on the same floor in front of the same camera, so their pictures can be put together in real scale.
-#   blender -b --factory-startup -P tools/speakers.py -- <mini|homepod|homeview> <on|off|shadow> <file.png> [size] [samples] [color]
+#   blender -b --factory-startup -P tools/speakers.py -- <mini|homepod|homeview> <on|off|shadow|light|light0|light1|light2|glass> <file.png> [size] [samples] [color]
+# The app paints the light itself, in any colours. For that it needs two more pictures of a model:
+#   light: only what the screen of HomeView gives, everything else is dark. Red, green and blue are the shares of the first, second and third colour.
+#   light0, light1, light2: the same for the lamp of a HomePod, in nine zones, three in each picture.
+#   glass: only the lit glass without its light, or the words and buttons on the screen. Everything else is transparent.
 import math, os, sys
 import bpy
 import numpy as np
@@ -9,7 +13,8 @@ from mathutils import Matrix, Vector
 
 arg = sys.argv[sys.argv.index("--") + 1:]
 model, look, path = arg[0], arg[1], arg[2]
-lit, size, samples = look == "on", int(arg[3]) if len(arg) > 3 else 1400, int(arg[4]) if len(arg) > 4 else 96
+part = int(look[5:]) if look[:5] == "light" and look[5:] else 0; look = "light" if look[:5] == "light" else look
+lit, size, samples = look in ("on", "light", "glass"), int(arg[3]) if len(arg) > 3 else 1400, int(arg[4]) if len(arg) > 4 else 96
 color = arg[5] if len(arg) > 5 else "white"
 # Colours of the cords, of the finer layer under them and of the glass (linear RGB). The metal of HomeView has only one.
 COLORS = {"white": ((0.93, 0.93, 0.935), (0.44, 0.44, 0.455), (0.80, 0.80, 0.81)), "gray": ((0.115, 0.116, 0.122), (0.014, 0.014, 0.015), (0.03, 0.03, 0.032)),
@@ -110,12 +115,27 @@ def glow(n=512):
     r = np.hypot(x, y); return rgb / weight[..., None] * (0.25 + 0.75 * np.clip((1.02 - r) / 0.25, 0, 1))[..., None]
 
 
+def shares(t):
+    """How much of the first, second and third colour there is at t from 0 to 1."""
+    w = np.dstack([np.exp(-((t - at) / 0.30) ** 2) for at in (0.05, 0.5, 0.95)]); return w / w.sum(2, keepdims=True)
+
+
+def lamp(part, n=512):
+    """The light of a HomePod in nine soft zones, the middle and eight around it, three in each picture. The app gives every zone its own colour, many times a second.
+    The fall of the brightness towards the edge was measured on a video of a real HomePod mini."""
+    y, x = np.mgrid[1:-1:n * 1j, -1:1:n * 1j]; at = [(0, 0)] + [(0.62 * math.cos(k * math.pi / 4), 0.62 * math.sin(k * math.pi / 4)) for k in range(8)]
+    w = np.dstack([np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / 0.36 ** 2) for cx, cy in at]); w /= w.sum(2, keepdims=True)
+    high = np.interp(np.hypot(x, y), np.r_[0, np.arange(0.05, 1, 0.1), 1], [1, 1, 0.98, 0.94, 0.89, 0.80, 0.70, 0.57, 0.42, 0.27, 0.17, 0.14])
+    return w[..., 3 * part:3 * part + 3] * high[..., None]
+
+
 def top_glass(radius, z, mark):
     m, tree, b = material("glass", GLASS, 0.12, coat=1.0)
     if lit:
-        tex = tree.nodes.new("ShaderNodeTexImage"); tex.image = picture("glow", glow()[::-1]); co = tree.nodes.new("ShaderNodeUVMap")
-        tree.links.new(co.outputs["UV"], tex.inputs["Vector"]); tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = 0.95
+        tex = tree.nodes.new("ShaderNodeTexImage"); tex.image = picture("glow", (lamp(part) if look == "light" else glow())[::-1]); co = tree.nodes.new("ShaderNodeUVMap")
+        tree.links.new(co.outputs["UV"], tex.inputs["Vector"]); tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = {"light": 1.0, "glass": 0.0}.get(look, 0.95)
         b.inputs["Base Color"].default_value = (0.12, 0.12, 0.12, 1)
+        if look == "glass": b.inputs["Base Color"].default_value = (0.015, 0.015, 0.015, 1); b.inputs["Coat Weight"].default_value = 0.4; b.inputs["Specular IOR Level"].default_value = 0.2      # the eye gets used to the lamp
     vs, uv, fs, n, rings = [], [], [], 128, 24
     for j in range(rings + 1):
         q = j / rings; r = radius * q
@@ -181,6 +201,34 @@ def wallpaper(n=700):
     return rgb / weight[..., None]
 
 
+COVER = (0, 15.5, 37)                              # middle and half of the side of the cover on the screen, mm
+
+
+def player(half, n=900):
+    """The cover of the song and its colours, dark and blurred, behind it."""
+    y, x = np.mgrid[half:-half:n * 1j, -half:half:n * 1j]; cx, cy, h = COVER; r = 3.5
+    d = np.hypot(np.maximum(np.abs(x - cx) - h + r, 0), np.maximum(np.abs(y - cy) - h + r, 0)) - r; cover = np.clip(0.5 - d / (2 * half / n), 0, 1)
+    near = shares(np.clip(((x - cx) + (y - cy)) / (4 * h) + 0.5, 0, 1)); far = shares(np.clip((x + y) / (5.2 * half) + 0.5, 0, 1)) * (0.13 - 0.09 * np.clip((half * 0.5 - y) / (1.5 * half), 0, 1))[..., None]
+    return near * cover[..., None] + far * (1 - cover)[..., None]
+
+
+def controls(depth):
+    """The title, the progress and the buttons, like on the real screen. Returns objects with their places."""
+    def ink(name, v):
+        m, _, b = material(name, (0.003, 0.003, 0.004), 0.3, Specular_IOR_Level=0.12); b.inputs["Emission Color"].default_value = (1, 1, 1, 1); b.inputs["Emission Strength"].default_value = v if look == "glass" else 0; return m
+    white, gray = ink("white", 0.85), ink("gray", 0.22); cx, cy, h = COVER; parts = []
+    def shape(points, m): parts.append((add("ui", [(x * MM, y * MM, depth * MM) for x, y in points], [tuple(range(len(points)))], m, smooth=False), Matrix.Identity(4)))
+    def bar(x0, x1, y, t, m): shape([(x0, y - t), (x1, y - t), (x1, y + t), (x0, y + t)], m)
+    for text, size, y, m in (("Mac", 8.2, cy - h - 9.4, white), ("PodLine", 6.2, cy - h - 16.2, ink("name", 0.40))):
+        c = bpy.data.curves.new("text", "FONT"); c.body = text; c.size = size * MM; o = bpy.data.objects.new("text", c); c.materials.append(m); scene.collection.objects.link(o)
+        parts.append((o, Matrix.Translation(Vector(((cx - h) * MM, y * MM, depth * MM)))))
+    y = cy - h - 21; bar(-h, h * 0.2, y, 0.65, white); bar(h * 0.2, h, y, 0.65, gray); y -= 9
+    for x in (-2.6, 2.6): bar(x - 1.3, x + 1.3, y, 4.2, white)
+    for s in (-1, 1):
+        for x in (15.5, 21.0): shape([(s * x, y - 3.4), (s * (x + 5.5), y), (s * x, y + 3.4)][::s], white)
+    return parts
+
+
 def homeview():
     alu, tree, b = material("aluminium", METAL, 0.34, metal=1.0)
     r, pitch, row = 42.0, 1.97, 1.8
@@ -201,14 +249,14 @@ def homeview():
     black, _, _ = material("bezel", (0.003, 0.003, 0.004), 0.3, Specular_IOR_Level=0.12); parts.append(slab("bezel", [(outer(1.8), deep), (outer(1.9), deep + 0.12)], black, False))
     view, tree, b = material("screen", (0.003, 0.003, 0.004), 0.3, Specular_IOR_Level=0.12); half = side - 10.1
     if lit:
-        tex = tree.nodes.new("ShaderNodeTexImage"); tex.image = picture("wallpaper", wallpaper()[::-1]); uv = tree.nodes.new("ShaderNodeUVMap")
-        tree.links.new(uv.outputs["UV"], tex.inputs["Vector"]); tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = 0.9
+        tex = tree.nodes.new("ShaderNodeTexImage"); tex.image = picture("wallpaper", (player(half) if look == "light" else wallpaper())[::-1]); uv = tree.nodes.new("ShaderNodeUVMap")
+        tree.links.new(uv.outputs["UV"], tex.inputs["Vector"]); tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = {"light": 1.0, "glass": 0.0}.get(look, 0.9)
     pts = rounded_square(half, corner - 10.1); parts.append(add("screen", [(x * MM, y * MM, (deep + 0.2) * MM) for x, y in pts], [tuple(range(len(pts)))], view, [((x / half + 1) / 2, (y / half + 1) / 2) for x, y in pts], False))
     lens, _, _ = material("lens", (0.02, 0.02, 0.05), 0.05, coat=1.0); parts.append(slab("lens", [([(1.7 * math.cos(a), 67.6 + 1.7 * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 32, endpoint=False)], deep + 0.14), ([(1.6 * math.cos(a), 67.6 + 1.6 * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 32, endpoint=False)], deep + 0.2)], lens, False))
     chrome, _, _ = material("chrome", (0.75, 0.75, 0.76), 0.08, metal=1.0); neck = revolve("neck", [(9, -26), (9, 0.2)], chrome, n=96); neck.data.transform(Matrix.Identity(4)); parts.append(neck)
     # local x: right, y: up, z: towards the viewer -> world: front is -Y
     turn = Matrix.Rotation(math.radians(90), 4, "X"); lean = Matrix.Rotation(-tilt, 4, "X")
-    for p in parts: p.matrix_world = Matrix.Translation(Vector((0, -46 * MM, 101 * MM))) @ lean @ turn
+    for p, at in [(p, Matrix.Identity(4)) for p in parts] + (controls(deep + 0.26) if look in ("light", "glass") else []): p.matrix_world = Matrix.Translation(Vector((0, -46 * MM, 101 * MM))) @ lean @ turn @ at
 
 
 def area(name, at, size_x, size_y, power, color=(1, 1, 1), target=(0, 0, 4)):
@@ -218,13 +266,15 @@ def area(name, at, size_x, size_y, power, color=(1, 1, 1), target=(0, 0, 4)):
 
 
 {"mini": mini, "homepod": homepod, "homeview": homeview}[model]()
-speaker = [o for o in scene.objects if o.type in ("MESH", "CURVE")]
+speaker = [o for o in scene.objects if o.type in ("MESH", "CURVE", "FONT")]
 paper, _, _ = material("paper", (0.82, 0.82, 0.83), 0.9); far = 400
 floor = add("floor", [(-far, -far, 0), (far, -far, 0), (far, far, 0), (-far, far, 0)], [(0, 1, 2, 3)], paper, smooth=False)
 if look == "shadow":                               # only the shadow on the floor, as a transparent picture
     floor.is_shadow_catcher = True
     for o in speaker: o.visible_camera = False
 else: floor.visible_camera = False                 # the floor still reflects light on the speaker
+if look == "glass":
+    for o in speaker: o.is_holdout = o.name.split(".")[0] not in ("glass", "mark", "ui", "text")
 
 goal = (0, 0, 7)
 area("top", (-8, 2, 62), 46, 40, 15500, target=goal)
@@ -242,6 +292,9 @@ eye = mid + Vector((0, -math.cos(lift), math.sin(lift))) * away
 cam = bpy.data.cameras.new("cam"); cam.lens_unit = "FOV"; cam.angle = 2 * math.atan(FRAME / 2 * MM / away); cam.clip_end = 2000; co = bpy.data.objects.new("cam", cam); co.location = eye
 co.rotation_euler = (mid - eye).to_track_quat("-Z", "Y").to_euler(); scene.collection.objects.link(co); scene.camera = co
 
+if look == "light":                                # nothing but the lamp
+    for o in [o for o in scene.objects if o.type == "LIGHT"]: bpy.data.objects.remove(o)
+    b.inputs[1].default_value = 0; os.environ["EV"] = "0"
 scene.render.engine = "CYCLES"; scene.render.film_transparent = True; scene.render.resolution_x = scene.render.resolution_y = size; scene.render.resolution_percentage = 100
 scene.view_settings.view_transform = "Standard"; scene.view_settings.exposure = float(os.environ.get("EV", {"homeview": 0.15}.get(model, 0.55))); scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGBA"; scene.render.filepath = path
 c = scene.cycles; c.samples = samples; c.use_denoising = True; c.max_bounces = 6

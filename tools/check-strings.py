@@ -4,7 +4,7 @@ import glob, re, sys
 
 def swift_texts(src):
     """String literals with interpolations may contain quotes inside \\( ), so they are read by hand."""
-    for m in re.finditer(r'(?:String\(localized: |\bText\(|\bButton\(|LabeledContent\(|accessibilityLabel\(|\.help\(|\brow\()"', src):
+    for m in re.finditer(r'(?:String\(localized: |\bText\(|\bButton\(|LabeledContent\(|accessibilityLabel\(|\.help\(|\brow\(|\bColorSlider\()"', src):
         i, out = m.end(), ""
         while src[i] != '"':
             if src.startswith("\\(", i):

@@ -1,5 +1,5 @@
 // Cuts the rendered layers to size, softens the shadows and makes the app icon.
-// The renders are named <model>-<color>-<on|off>.png and <model>-shadow.png.
+// The renders are named <model>-<color>-off.png, <model>-shadow.png, <model>-glass.png, homeview-light.png, and <model>-light0.png to light2.png for the others. The icon needs mini-white-on.png.
 // Usage: swift tools/assets.swift <folder with renders> <Resources folder>
 import AppKit
 
@@ -37,11 +37,16 @@ func layer(_ model: String, _ look: String) -> NSBitmapImageRep {
     return r
 }
 for f in try! FileManager.default.contentsOfDirectory(atPath: source.path) where f.hasSuffix(".png") {
-    let name = String(f.dropLast(4)), at = name.firstIndex(of: "-")!
-    pack(layer(String(name[..<at]), String(name[name.index(after: at)...])), name)
+    let name = String(f.dropLast(4)), at = name.firstIndex(of: "-")!, look = String(name[name.index(after: at)...]), r = layer(String(name[..<at]), look)
+    if look.hasSuffix("-on") { continue }
+    if !look.hasPrefix("light") { pack(r, name); continue }
+    // The shares of the colours must stay exact, so this one is a PNG on black. Values below 3 of 255 are noise.
+    for i in 0..<r.pixelsWide * r.pixelsHigh { let p = r.bitmapData! + i / r.pixelsWide * r.bytesPerRow + i % r.pixelsWide * 4; if max(p[0], p[1], p[2]) < 3 { p[0] = 0; p[1] = 0; p[2] = 0 }; p[3] = 255 }
+    save(r, name + ".png")
 }
 
 func image(_ r: NSBitmapImageRep) -> NSImage { let i = NSImage(size: NSSize(width: r.pixelsWide, height: r.pixelsHigh)); i.addRepresentation(r); return i }
+guard FileManager.default.fileExists(atPath: source.appendingPathComponent("mini-white-on.png").path) else { print("no icon: mini-white-on.png is missing"); exit(0) }
 let body = image(layer("mini", "white-on")), shadow = image(layer("mini", "shadow"))
 func icon(_ side: Int) -> NSBitmapImageRep {
     canvas(side, side) {

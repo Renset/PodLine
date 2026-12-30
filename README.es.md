@@ -11,6 +11,7 @@ Una app muy sencilla para la barra de menús de macOS que reproduce todo el soni
 - Estéreo sin pérdida de 16 bits/44,1 kHz por AirPlay 2
 - Sin controlador de audio y sin contraseña de administrador (salvo para el arreglo opcional del Wi-Fi)
 - Las teclas de volumen del Mac controlan el HomePod
+- La parte superior del HomePod brilla con la música en uno de ocho juegos de colores, y al tocarla se pausa el reproductor del Mac
 - El menú muestra tus altavoces en su color real
 - Uno o varios altavoces a la vez: HomePod, HomePod mini, HomeView y otros altavoces AirPlay 2 que se enlazan sin código
 - Inglés, español y ruso
@@ -50,9 +51,20 @@ Este interruptor los mantiene desactivados mientras PodLine está abierto. La id
 
 Nota: mientras esté activado, es posible que no funcionen AirDrop, Handoff, el desbloqueo con el Apple Watch ni la búsqueda de dispositivos AirPlay.
 
+## Luz y toque
+
+La luz necesita Sound Glow: actívalo para el HomePod en la app Casa (software 27.2 o posterior en el HomePod). El HomePod toma los colores de la portada del álbum, pero macOS no da la portada a otras apps. Por eso PodLine envía su propia imagen. En el menú la luz tiene un solo interruptor. El botón redondo de al lado abre los colores: ocho juegos, brillo, saturación y un cambio automático cada 10 segundos, 30 segundos, minuto o 5 minutos. El HomeView y el primer HomePod grande no tienen Sound Glow.
+
+Un toque en la parte superior pausa la música y la reanuda; un doble toque pasa a la siguiente canción. Funciona con los reproductores que responden a las teclas multimedia del Mac. Lo probé con TIDAL.
+
 ## Si PodLine pierde el altavoz
 
-A veces macOS no deja a PodLine usar la red local, aunque en los ajustes el acceso aparezca permitido. Me pasó justo después de cambiar de usuario en el Mac. PodLine te avisa cuando ocurre y muestra un botón que abre los ajustes: ve a Privacidad y seguridad > Red local, desactiva PodLine y vuelve a activarlo. Si no ayuda, reinicia el Mac.
+A veces macOS no deja a PodLine usar la red local, aunque en los ajustes el acceso aparezca permitido. Me pasó cuando tenía varias copias de la app en el Mac: macOS las confunde. PodLine te avisa cuando ocurre y muestra un botón que abre los ajustes. Ve a Privacidad y seguridad > Red local y después:
+
+- Si hay un solo PodLine en la lista, desactívalo y vuelve a activarlo.
+- Si hay varios, quítalos todos con el botón − (macOS 27.2 o posterior) y permite el acceso cuando macOS lo pida de nuevo.
+
+Si no ayuda, reinicia el Mac.
 
 ## Lo que no pude probar
 

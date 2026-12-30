@@ -6,7 +6,12 @@ struct PodLineApp: App {
     @StateObject private var updater = Updater()
     var body: some Scene {
         MenuBarExtra { Panel(engine: engine, wifi: wifi, updater: updater) } label: {
-            Image(nsImage: icon).task { wifi.restore(); updater.start() }
+            Image(nsImage: icon).task {
+                #if LAB
+                writeLog(of: engine)
+                #endif
+                wifi.restore(); updater.start()
+            }
         }.menuBarExtraStyle(.window)
     }
     /// An outline while the sound plays on the Mac, a solid shape while it plays on a speaker, two shapes for several speakers.
@@ -22,12 +27,14 @@ struct Panel: View {
     @ObservedObject var engine: Engine
     @ObservedObject var wifi: WiFiFix
     @ObservedObject var updater: Updater
+    @State var showsColors = false
+    @State private var cameBack = false
 
     /// macOS 27 ignores the last part and opens Privacy & Security, so the hint names the section.
     private static let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork")!
 
     private var title: String {
-        let names = engine.shown.map(\.name)
+        let names = engine.shown.units.map(\.unitName)
         return names.isEmpty ? engine.speakers.isEmpty ? String(localized: "No HomePod found") : String(localized: "Choose a speaker") : names.count < 3 ? names.formatted(.list(type: .and)) : names.prefix(2).joined(separator: ", ") + " +\(names.count - 2)"
     }
     private var status: String {
@@ -37,16 +44,24 @@ struct Panel: View {
     }
 
     var body: some View {
+        Group {
+            if showsColors, lamps { GlowPage(engine: engine, speakers: engine.shown.filter { $0.kind != .other }) { showsColors = false }.modifier(Arrive(from: 24)) }
+            else { menu.modifier(Arrive(from: cameBack ? -24 : 0)) }
+        }.frame(width: 300).clipped().onChange(of: showsColors) { cameBack = true }.onDisappear { showsColors = false; cameBack = false }
+    }
+    private var lamps: Bool { engine.shown.contains(where: \.hasLight) }
+    private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider().padding(.horizontal, 14)
-            if engine.shown.count > 1 || engine.speakers.contains(where: { !engine.chosen.contains($0.id) }) { speakerList; Divider().padding(.horizontal, 14) }
+            if engine.shown.units.count > 1 || engine.speakers.contains(where: { !engine.chosen.contains($0.id) }) { speakerList; Divider().padding(.horizontal, 14) }
+            if lamps { glow; Divider().padding(.horizontal, 14) }
             latency
             Divider().padding(.horizontal, 14)
             wifiSwitch
             Divider().padding(.horizontal, 14)
             footer
-        }.frame(width: 300)
+        }
     }
 
     private var header: some View {
@@ -58,7 +73,7 @@ struct Panel: View {
             }
             let pods = engine.shown.isEmpty ? [Speaker(id: "", name: "", host: "", port: 0, model: "AudioAccessory5,1")] : engine.shown.filter { $0.kind != .other }
             if !pods.isEmpty {
-                SpeakersArt(speakers: pods, playing: Set(engine.playing.map(\.id)), level: engine.level).opacity(engine.shown.isEmpty ? 0.35 : 1).padding(.top, 10)
+                SpeakersArt(speakers: pods, playing: Set(engine.playing.map(\.id)), light: engine.light).opacity(engine.shown.isEmpty ? 0.35 : 1).padding(.top, 10)
             }
             Text(title).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle).padding(.top, pods.isEmpty ? 16 : 6)
             Text(status).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(4).fixedSize(horizontal: false, vertical: true).padding(.top, 1)
@@ -71,16 +86,16 @@ struct Panel: View {
     private var speakerList: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Speakers").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.bottom, 4)
-            ForEach(engine.speakers + engine.shown.filter { s in !engine.speakers.contains { $0.id == s.id } }) { s in
-                let on = engine.chosen.contains(s.id)
+            ForEach(engine.listed.units, id: \.[0].id) { unit in
+                let s = unit[0], on = engine.chosen.contains(s.id)
                 Button { engine.choose(s.id, !on) } label: {
                     HStack(spacing: 8) {
-                        (s.kind == .other ? Image(systemName: "hifispeaker.fill") : Image(nsImage: SpeakerIcon.image(s.kind, filled: true, height: 13, line: 1.1))).font(.system(size: 13))
+                        (s.kind == .other ? Image(systemName: "hifispeaker.fill") : Image(nsImage: SpeakerIcon.image(s.kind, filled: true, pair: unit.count > 1, height: unit.count > 1 ? 11 : 13, line: unit.count > 1 ? 0.9 : 1.1))).font(.system(size: 13))
                             .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary)).frame(width: 26, height: 26)
                             .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: Circle())
-                        Text(s.name).lineLimit(1)
+                        Text(unit.unitName).lineLimit(1)
                         Spacer()
-                        if on, engine.isOn { mark(engine.state(s.id)) }
+                        if on, engine.isOn { mark(unit.map { engine.state($0.id) }.first { $0 != .on } ?? .on) }
                     }
                 }.buttonStyle(MenuRow()).accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -92,6 +107,22 @@ struct Panel: View {
         case .problem(let m): Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(m).accessibilityLabel(m)
         default: EmptyView()
         }
+    }
+
+    /// One switch. The colours wait behind the round button with the colour wheel.
+    private var glow: some View {
+        HStack(spacing: 10) {
+            Text("Glow")
+            Spacer()
+            Button { showsColors = true } label: { wheel }.buttonStyle(PressButton()).disabled(!engine.glowIsOn).opacity(engine.glowIsOn ? 1 : 0.35).help("Colors").accessibilityLabel("Colors")
+            Toggle(isOn: $engine.glowIsOn) { Text("Glow") }.toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }.padding(.horizontal, 14).padding(.vertical, 12)
+    }
+    /// The colours of now inside a ring with all of them, like the colour button of iOS.
+    private var wheel: some View {
+        Swatch(glow: engine.glow).padding(5)
+            .overlay(Circle().strokeBorder(AngularGradient(colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 0.85, brightness: 1) }, center: .center), lineWidth: 3))
+            .frame(width: 24, height: 24).contentShape(Circle())
     }
 
     private var latency: some View {
