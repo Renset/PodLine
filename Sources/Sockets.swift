@@ -16,6 +16,16 @@ func withSockaddr<R>(_ a: sockaddr_in, _ body: (UnsafePointer<sockaddr>, socklen
     return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
 }
 
+/// macOS answers EHOSTUNREACH at once when an app has no access to the local network. A speaker that is off just doesn't answer.
+/// After switching between users macOS sometimes keeps the block although the settings show the access as allowed.
+func connectError(_ code: Int32) -> PodError {
+    switch code {
+    case EHOSTUNREACH: PodError(String(localized: "macOS seems to block the local network. Under Local Network, turn PodLine off and on"), isBlocked: true)
+    case 0: PodError(String(localized: "Can't reach the speaker: \(String(localized: "no answer"))"))
+    default: PodError(String(localized: "Can't reach the speaker: \(String(cString: strerror(code)))"))
+    }
+}
+
 final class TCPSocket {
     private let fd: Int32
     private let lock = NSLock()
@@ -33,11 +43,11 @@ final class TCPSocket {
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         if withSockaddr(addr, { Darwin.connect(fd, $0, $1) }) != 0 {
-            guard errno == EINPROGRESS else { let e = lastError(); Darwin.close(fd); throw PodError(String(localized: "Can't reach the speaker: \(e)")) }
+            guard errno == EINPROGRESS else { let e = errno; Darwin.close(fd); throw connectError(e) }
             var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
             var err: Int32 = 0; var len = socklen_t(4)
             guard poll(&p, 1, 5000) > 0, getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0, err == 0 else {
-                Darwin.close(fd); throw PodError(String(localized: "Can't reach the speaker: \(err == 0 ? String(localized: "no answer") : String(cString: strerror(err)))"))
+                Darwin.close(fd); throw connectError(err)
             }
         }
         _ = fcntl(fd, F_SETFL, flags)

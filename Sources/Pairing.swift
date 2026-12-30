@@ -3,7 +3,8 @@ import Foundation
 
 struct PodError: LocalizedError {
     let message: String
-    init(_ m: String) { message = m }
+    var isBlocked = false                                // macOS keeps the app out of the local network
+    init(_ m: String, isBlocked: Bool = false) { message = m; self.isBlocked = isBlocked }
     var errorDescription: String? { message }
 }
 

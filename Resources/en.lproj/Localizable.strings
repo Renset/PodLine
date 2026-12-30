@@ -47,3 +47,5 @@
 "no answer" = "no answer";
 "Connection lost: %@" = "Connection lost: %@";
 "The speaker closed the connection" = "The speaker closed the connection";
+"macOS seems to block the local network. Under Local Network, turn PodLine off and on" = "macOS seems to block the local network. Under Local Network, turn PodLine off and on";
+"Open Settings…" = "Open Settings…";

@@ -23,6 +23,9 @@ struct Panel: View {
     @ObservedObject var wifi: WiFiFix
     @ObservedObject var updater: Updater
 
+    /// macOS 27 ignores the last part and opens Privacy & Security, so the hint names the section.
+    private static let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork")!
+
     private var title: String {
         let names = engine.shown.map(\.name)
         return names.isEmpty ? engine.speakers.isEmpty ? String(localized: "No HomePod found") : String(localized: "Choose a speaker") : names.count < 3 ? names.formatted(.list(type: .and)) : names.prefix(2).joined(separator: ", ") + " +\(names.count - 2)"
@@ -59,6 +62,7 @@ struct Panel: View {
             }
             Text(title).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle).padding(.top, pods.isEmpty ? 16 : 6)
             Text(status).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(4).fixedSize(horizontal: false, vertical: true).padding(.top, 1)
+            if engine.isBlocked { Button("Open Settings…") { NSWorkspace.shared.open(Self.localNetworkSettings) }.controlSize(.small).padding(.top, 8) }
             Slider(value: $engine.volume, in: 0...1) { Text("Volume") } minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
                 .labelsHidden().foregroundStyle(.secondary).disabled(engine.playing.isEmpty).padding(.top, 14)
         }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)

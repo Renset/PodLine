@@ -50,6 +50,10 @@ This switch keeps them off while PodLine is running. The idea is taken from my o
 
 Note: AirDrop, Handoff, Apple Watch unlock and the search for AirPlay devices may not work while the switch is on.
 
+## If PodLine loses the speaker
+
+Sometimes macOS blocks PodLine in the local network although the settings show the access as allowed. I saw it right after switching between users on the Mac. PodLine tells you when this happens and offers a button that opens the settings: go to Privacy & Security > Local Network, then turn PodLine off and on again. If this doesn't help, restart the Mac.
+
 ## What I couldn't test
 
 I have only one HomePod mini (1st generation). Several speakers work in tests with simulated ones, where both play the same sound at the same moment, but I haven't heard it with real ones. The same goes for the big HomePod, HomeView and speakers of other brands. The latency numbers are only for HomePod mini. In a stereo pair, PodLine doesn't split the left and right channels.

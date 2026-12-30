@@ -50,6 +50,10 @@ Este interruptor los mantiene desactivados mientras PodLine está abierto. La id
 
 Nota: mientras esté activado, es posible que no funcionen AirDrop, Handoff, el desbloqueo con el Apple Watch ni la búsqueda de dispositivos AirPlay.
 
+## Si PodLine pierde el altavoz
+
+A veces macOS no deja a PodLine usar la red local, aunque en los ajustes el acceso aparezca permitido. Me pasó justo después de cambiar de usuario en el Mac. PodLine te avisa cuando ocurre y muestra un botón que abre los ajustes: ve a Privacidad y seguridad > Red local, desactiva PodLine y vuelve a activarlo. Si no ayuda, reinicia el Mac.
+
 ## Lo que no pude probar
 
 Solo tengo un HomePod mini (1.ª generación). Varios altavoces funcionan en pruebas con altavoces simulados, donde los dos reproducen el mismo sonido en el mismo momento, pero no lo he escuchado con altavoces reales. Lo mismo pasa con el HomePod grande, el HomeView y los altavoces de otras marcas. Los valores de latencia son solo para el HomePod mini. En un par estéreo, PodLine no separa los canales izquierdo y derecho.

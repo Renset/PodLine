@@ -6,7 +6,7 @@ import Foundation
 /// Connects capture and sending. Every chosen speaker has its own link, which reconnects by itself when it drops.
 final class Engine: ObservableObject {
     enum LinkState: Equatable { case connecting, on, problem(String) }
-    private struct Link { var state = LinkState.connecting, token = 0, sender: Sender?, offset = 0.0, lastProblem: String? }
+    private struct Link { var state = LinkState.connecting, token = 0, sender: Sender?, offset = 0.0, lastProblem: String?, isBlocked = false }
 
     @Published private(set) var isOn = false
     @Published private(set) var speakers = [Speaker]()
@@ -52,6 +52,9 @@ final class Engine: ObservableObject {
     func level() -> Double { meter?.level ?? (demoLevel ?? 0) }
     private var demoLevel: Double?
     var problem: String? { shown.lazy.compactMap { if case .problem(let m)? = self.state($0.id) { return m }; return nil }.first }
+
+    /// macOS keeps PodLine out of the local network, so the window offers the settings.
+    var isBlocked: Bool { isOn && links.values.contains { $0.isBlocked } }
 
     init() {
         moveOldSettings()
@@ -104,7 +107,7 @@ final class Engine: ObservableObject {
     private func connect(_ id: String) {
         dropSender(id); counter += 1
         let token = counter, adv = advance
-        links[id] = Link(token: token, lastProblem: links[id]?.lastProblem)
+        links[id] = Link(token: token, lastProblem: links[id]?.lastProblem, isBlocked: links[id]?.isBlocked ?? false)
         guard let sp = speakers.first(where: { $0.id == id }) else { failed(id, token, PodError(String(localized: "Looking for the speaker"))); return }
         queue(id).async { [weak self] in
             do {
@@ -116,7 +119,7 @@ final class Engine: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return s.stop() }
                     guard self.links[id]?.token == token else { self.queue(id).async { s.stop() }; self.closeIfUnused(); return }
-                    self.links[id]?.sender = s; self.links[id]?.state = .on; self.links[id]?.lastProblem = nil
+                    self.links[id]?.sender = s; self.links[id]?.state = .on; self.links[id]?.lastProblem = nil; self.links[id]?.isBlocked = false
                     if self.savedMacVolume == nil { self.followVolume(start: level) }
                     self.links[id]?.offset = level - self.volume
                 }
@@ -153,7 +156,7 @@ final class Engine: ObservableObject {
 
     private func failed(_ id: String, _ token: Int, _ e: Error) {
         guard links[id]?.token == token, isOn else { closeIfUnused(); return }
-        dropSender(id); links[id]?.state = .problem(e.localizedDescription); links[id]?.lastProblem = e.localizedDescription; closeIfUnused()
+        dropSender(id); links[id]?.state = .problem(e.localizedDescription); links[id]?.lastProblem = e.localizedDescription; links[id]?.isBlocked = (e as? PodError)?.isBlocked ?? false; closeIfUnused()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if let self, isOn, links[id]?.token == token { connect(id) } }
     }
 
@@ -217,9 +220,9 @@ final class Engine: ObservableObject {
 
     #if LAB
     /// Fixed state for pictures of the window.
-    init(demo: [Speaker], states: [LinkState], advance: Double = 160) {
+    init(demo: [Speaker], states: [LinkState], advance: Double = 160, isBlocked: Bool = false) {
         saves = false; speakers = demo; chosen = demo.map(\.id); self.advance = advance; isOn = !states.isEmpty; airDropActive = false; volume = 0.42; demoLevel = 1
-        for (s, st) in zip(demo, states) { links[s.id] = Link(state: st) }
+        for (s, st) in zip(demo, states) { links[s.id] = Link(state: st, isBlocked: isBlocked) }
     }
     #endif
 }

@@ -135,6 +135,12 @@ func devices() {
     check(kinds == [.mini, .mini, .homepod, .homeview, .other], "models are recognised")
 }
 
-devices()
+/// The window offers the settings only when macOS itself keeps the app out.
+func errors() {
+    check(connectError(EHOSTUNREACH).isBlocked && !connectError(ETIMEDOUT).isBlocked && !connectError(ECONNREFUSED).isBlocked && !connectError(0).isBlocked, "only a block by macOS is shown as one")
+    do { _ = try TCPSocket(host: "127.0.0.1", port: 9); check(false, "a closed port gives an error") } catch { check((error as? PodError)?.isBlocked == false, "a closed port is an ordinary error") }
+}
+
+devices(); errors()
 do { try severalSpeakers(); try oneLeaves() } catch { check(false, error.localizedDescription) }
 print(failures == 0 ? "all tests passed" : "\(failures) failed"); exit(failures == 0 ? 0 : 1)
