@@ -64,3 +64,7 @@
 "Saturation" = "Насыщенность";
 "Colors" = "Цвета";
 "Back" = "Назад";
+"The light needs HomePod software 27.2. Update the HomePod in the Home app" = "Для свечения нужна система HomePod 27.2. Обнови колонку в приложении «Дом»";
+"No light while music plays? Turn on Sound Glow for the HomePod in the Home app" = "Не светится под музыку? Включи для HomePod «Звук и свечение» в «Доме»";
+"Open Home" = "Открыть «Дом»";
+"It glows" = "Уже светится";

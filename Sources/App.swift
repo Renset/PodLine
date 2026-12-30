@@ -111,12 +111,30 @@ struct Panel: View {
 
     /// One switch. The colours wait behind the round button with the colour wheel.
     private var glow: some View {
-        HStack(spacing: 10) {
-            Text("Glow")
-            Spacer()
-            Button { showsColors = true } label: { wheel }.buttonStyle(PressButton()).disabled(!engine.glowIsOn).opacity(engine.glowIsOn ? 1 : 0.35).help("Colors").accessibilityLabel("Colors")
-            Toggle(isOn: $engine.glowIsOn) { Text("Glow") }.toggleStyle(.switch).labelsHidden().controlSize(.small)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Glow")
+                Spacer()
+                Button { showsColors = true } label: { wheel }.buttonStyle(PressButton()).disabled(!engine.glowIsOn).opacity(engine.glowIsOn ? 1 : 0.35).help("Colors").accessibilityLabel("Colors")
+                Toggle(isOn: $engine.glowIsOn) { Text("Glow") }.toggleStyle(.switch).labelsHidden().controlSize(.small)
+            }
+            if let hint = engine.lightHint { lightHint(hint) }
         }.padding(.horizontal, 14).padding(.vertical, 12)
+    }
+    /// The picture in the menu glows in any case, so the window says what the HomePod itself needs.
+    private func lightHint(_ hint: Engine.LightHint) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                switch hint {
+                case .update: Text("The light needs HomePod software 27.2. Update the HomePod in the Home app")
+                case .turnOn: Text("No light while music plays? Turn on Sound Glow for the HomePod in the Home app")
+                }
+            }.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Open Home") { if let home = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Home") { NSWorkspace.shared.openApplication(at: home, configuration: .init()) } }
+                if hint == .turnOn { Button("It glows") { engine.lightWorks() } }
+            }.controlSize(.small)
+        }
     }
     /// The colours of now inside a ring with all of them, like the colour button of iOS.
     private var wheel: some View {

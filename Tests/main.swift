@@ -213,6 +213,13 @@ func pairs() {
     check([pod("Left", "EAFA", "Office")].units.map(\.unitName) == ["Left"], "half a pair keeps its own name")
 }
 
+/// Sound Glow came with HomePod software 27.2.
+func software() {
+    func old(_ v: String, _ model: String = "AudioAccessory5,1") -> Bool { Speaker(id: "", name: "", host: "", port: 0, model: model, software: v).isTooOldForLight }
+    check(["26.6", "27.0", "27.1.1", "9.0"].allSatisfy { old($0) } && !["27.2", "27.2.1", "27.10", "28.0", ""].contains { old($0) }, "old HomePod software without the light is recognised")
+    check(!old("26.6", "AudioAccessory1,1") && !old("26.6", "HomeAccessory17,1") && !old("1.0", "Soundbar"), "nobody is asked to update a speaker without a lamp")
+}
+
 func volumes() {
     func say(_ v: Any, inside: Bool = false) -> Double? { newVolume(["type": "sendMediaRemoteCommand", "value": "dvlc"].merging(inside ? ["params": ["volume": v]] : ["volume": v]) { $1 }) }
     check(say(0.25) == 0.25 && say(1) == 1 && say(0) == 0 && say(0.5, inside: true) == 0.5 && say(-15.0) == 0.5 && say(-144) == 0, "a new volume is understood")
@@ -250,6 +257,6 @@ func volumes() {
     check(home.heard("r", 0.6, common: 0.4, unit: ["l", "r"], playing: ["l", "r", "k"], at: 5) == .changed(common: nil, tell: ["l"]) && abs(home.level(of: "l", common: 0.4) - 0.6) < 1e-9 && abs(home.level(of: "k", common: 0.4) - 0.2) < 1e-9, "a pair and a third speaker: the pair changes, the third one doesn't")
 }
 
-devices(); errors(); touches(); pairs(); volumes()
+devices(); errors(); touches(); pairs(); software(); volumes()
 do { try nowPlaying(); try severalSpeakers(); try oneLeaves() } catch { check(false, error.localizedDescription) }
 print(failures == 0 ? "all tests passed" : "\(failures) failed"); exit(failures == 0 ? 0 : 1)

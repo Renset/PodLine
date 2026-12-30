@@ -8,6 +8,8 @@ struct Speaker: Identifiable, Hashable {
     var model = "", color = ""
     /// The same for both HomePods of a stereo pair, empty for a single speaker.
     var pair = "", pairName = ""
+    /// Version of the HomePod software, empty if the speaker doesn't tell it.
+    var software = ""
     var kind: Kind {
         if model.hasPrefix("HomeAccessory17,") { return .homeview }
         if ["AudioAccessory5,1", "AudioAccessory11,1"].contains(model) { return .mini }
@@ -16,6 +18,9 @@ struct Speaker: Identifiable, Hashable {
 
     /// The first big HomePod has no Sound Glow, and HomeView has a screen instead of the lamp.
     var hasLight: Bool { kind == .mini || kind == .homepod && !model.hasPrefix("AudioAccessory1,") }
+
+    /// Sound Glow came with HomePod software 27.2.
+    var isTooOldForLight: Bool { hasLight && !software.isEmpty && software.compare("27.2", options: .numeric) == .orderedAscending }
 
     /// Name of the finish, by the code that the speaker announces. The codes are the ones macOS uses in its own list of devices.
     var finish: String {
@@ -52,7 +57,7 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
         guard let h = s.hostName, model.hasPrefix("AudioAccessory") || Speaker.canPlay(features: text("features")) else { return }
         if let me, h.lowercased().hasPrefix(me + ".local") { return }                  // this Mac is an AirPlay receiver too
         let pod = model.hasPrefix("AudioAccessory")                                    // an Apple TV with HomePods as its speakers has the same mark
-        onFound(Speaker(id: s.name, name: s.name, host: h, port: UInt16(s.port), model: model, color: text("c"), pair: pod ? text("tsid") : "", pairName: pod ? text("gpn") : ""))
+        onFound(Speaker(id: s.name, name: s.name, host: h, port: UInt16(s.port), model: model, color: text("c"), pair: pod ? text("tsid") : "", pairName: pod ? text("gpn") : "", software: pod ? text("osvers") : ""))
     }
     func netService(_ s: NetService, didNotResolve e: [String: NSNumber]) { pending.remove(s) }
 }

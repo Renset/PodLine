@@ -24,6 +24,8 @@ private final class KeyWindow: NSWindow { override var isKeyWindow: Bool { true 
     case "many": Engine(demo: [view, big, mini, office], states: [.on, .on, .on, .connecting], advance: 70)
     case "problem": Engine(demo: [mini], states: [.problem(String(localized: "The speaker refused to pair (\(470)). In the Home app, allow access to anyone on the same network"))])
     case "blocked": { let e = connectError(EHOSTUNREACH); return Engine(demo: [mini], states: [.problem(e.message)], isBlocked: e.isBlocked) }()
+    case "hint": Engine(demo: [mini], states: [.on], asksAboutLight: true)
+    case "old": { var m = mini; m.software = "27.1"; return Engine(demo: [m], states: [.on]) }()
     case "colors": Engine(demo: [view, mini], states: [.on, .on])
     default: Engine(demo: [mini], states: [])
     }

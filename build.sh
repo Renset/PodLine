@@ -23,7 +23,7 @@ lipo -create $tmp/app-* -output $app/Contents/MacOS/podline
 lipo -create $tmp/helper-* -output $app/Contents/Library/LaunchServices/$helper
 cp Info.plist $app/Contents/
 # macOS finds an app by its identifier when it gives access to the local network, so a test build must not share it with the installed app.
-[[ -n $LAB ]] && sed -i '' -e 's#<key>CFBundleIdentifier</key><string>com.notfullin.podline<#<key>CFBundleIdentifier</key><string>com.notfullin.podline.lab<#' -e 's#<key>CFBundleName</key><string>PodLine<#<key>CFBundleName</key><string>PodLine Lab<#' $app/Contents/Info.plist
+[[ -n $LAB ]] && /usr/libexec/PlistBuddy -c "Set CFBundleIdentifier com.notfullin.podline.lab" -c "Set CFBundleName PodLine Lab" $app/Contents/Info.plist
 cp -R Resources/ $app/Contents/Resources/
 id=$(security find-identity -v -p codesigning | awk '/Developer ID Application/{print $2; exit}')
 stamp=--timestamp=none; [[ -n $RELEASE ]] && stamp=--timestamp

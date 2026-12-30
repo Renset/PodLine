@@ -21,6 +21,16 @@ final class Engine: ObservableObject {
     /// In steps of a tenth: every step is a new picture for the speaker.
     @Published var glowBrightness = 1.0 { didSet { if glowBrightness != oldValue { if saves { defaults.set(glowBrightness, forKey: "glowBrightness") }; showGlowSoon() } } }
     @Published var glowSaturation = 1.0 { didSet { if glowSaturation != oldValue { if saves { defaults.set(glowSaturation, forKey: "glowSaturation") }; showGlowSoon() } } }
+    /// HomePods whose light works, as the user has said. A HomePod doesn't tell whether Sound Glow is on, so PodLine asks once for each.
+    @Published private var litPods = Set<String>() { didSet { if saves { defaults.set(litPods.sorted(), forKey: "litPods") } } }
+    enum LightHint { case update, turnOn }
+    var lightHint: LightHint? {
+        guard glowIsOn else { return nil }
+        let pods = playing.filter(\.hasLight)
+        if pods.contains(where: \.isTooOldForLight) { return .update }
+        return pods.contains { !litPods.contains($0.id) } ? .turnOn : nil
+    }
+    func lightWorks() { litPods.formUnion(playing.filter(\.hasLight).map(\.id)) }
     var light: Light { Light(glow: glow, brightness: glowBrightness, saturation: glowSaturation, isOn: glowIsOn) }
     private func showGlowSoon() {
         repaint += 1; let r = repaint
@@ -92,6 +102,7 @@ final class Engine: ObservableObject {
         chosen = defaults.stringArray(forKey: "speakers") ?? []
         glow = defaults.string(forKey: "glow").flatMap(Glow.init) ?? glow; glowEvery = defaults.integer(forKey: "glowEvery"); glowIsOn = !defaults.bool(forKey: "glowIsOff")
         glowBrightness = defaults.object(forKey: "glowBrightness") as? Double ?? 1; glowSaturation = defaults.object(forKey: "glowSaturation") as? Double ?? 1
+        litPods = Set(defaults.stringArray(forKey: "litPods") ?? [])
         restoreVolumeAfterCrash()
         let auto = CommandLine.arguments.contains("--on")
         discovery.onFound = { [weak self] s in
@@ -228,6 +239,9 @@ final class Engine: ObservableObject {
     /// Messages from a speaker: a touch on its top or a new volume.
     private func said(_ id: String, _ m: [String: Any]) {
         trace("message: \(m["type"] ?? "?") \(m["value"] as? String ?? "")\(newVolume(m).map { " volume \($0)" } ?? "")")
+        #if LAB
+        trace(news(in: m))
+        #endif
         guard isOn, links[id]?.sender != nil else { return }
         if let b = MacPlayer.Button(message: m) { touched(b, id) } else if let v = newVolume(m) { heard(id, v) }
     }
@@ -313,8 +327,8 @@ final class Engine: ObservableObject {
 
     #if LAB
     /// Fixed state for pictures of the window.
-    init(demo: [Speaker], states: [LinkState], advance: Double = 160, isBlocked: Bool = false, glow: Glow = .fruit, every: Int = 0) {
-        saves = false; self.glow = glow; glowEvery = every; speakers = demo; chosen = demo.map(\.id); self.advance = advance; isOn = !states.isEmpty; airDropActive = false; volume = 0.42; demoLevel = 1
+    init(demo: [Speaker], states: [LinkState], advance: Double = 160, isBlocked: Bool = false, glow: Glow = .fruit, every: Int = 0, asksAboutLight: Bool = false) {
+        saves = false; litPods = asksAboutLight ? [] : Set(demo.map(\.id)); self.glow = glow; glowEvery = every; speakers = demo; chosen = demo.map(\.id); self.advance = advance; isOn = !states.isEmpty; airDropActive = false; volume = 0.42; demoLevel = 1
         for (s, st) in zip(demo, states) { links[s.id] = Link(state: st, blocks: isBlocked ? Self.sureBlocked : 0) }
     }
     #endif
